@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Pajaro Flapi</title>
+    <style>
+        body {
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #2c3e50;
+            font-family: Arial, sans-serif;
+            overflow-x: hidden;
+            padding: 16px;
+            box-sizing: border-box;
+        }
+        canvas {
+            border: 4px solid #ffffff;
+            border-radius: 10px;
+            background-color: #70c5ce;
+            cursor: pointer;
+            max-width: 100%;
+            height: auto;
+        }
+        .lb {
+            margin-top: 14px;
+            width: 100%;
+            max-width: 360px;
+            text-align: left;
+            background: #1b2538;
+            border-radius: 14px;
+            padding: 14px;
+            color: #f1f5f9;
+            box-sizing: border-box;
+        }
+        .lb h2 { margin: 0 0 10px; font-size: 18px; text-align: center; }
+        .lb input {
+            width: 100%; padding: 9px 12px; border-radius: 10px;
+            border: 1px solid #334155; background: #0b1020; color: #fff;
+            font-size: 15px; margin-bottom: 10px; box-sizing: border-box;
+        }
+        .lb ol { list-style: none; margin: 0; padding: 0; }
+        .lb li { display: flex; justify-content: space-between; padding: 7px 10px; border-radius: 8px; font-size: 15px; }
+        .lb li:nth-child(odd) { background: #2c3e50; }
+        .lb li.me { outline: 2px solid #22c55e; }
+        .lb li b { color: #facc15; }
+        .lb small { display: block; text-align: center; color: #94a3b8; margin-top: 8px; }
+    </style>
+</head>
+<body>
+
+<canvas id="juego" width="360" height="600"></canvas>
+
+<div class="lb">
+  <h2>🏆 Tabla de clasificación</h2>
+  <input id="nm" maxlength="14" placeholder="Tu nombre">
+  <ol id="lb"></ol>
+  <small id="ln">Cargando tabla…</small>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getFirestore, collection, doc, setDoc, onSnapshot, query, orderBy, limit, getDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyD208-ziNuW3Jstbmoo6pvY1SqR4R4isek",
+  authDomain: "pajaroflappi.firebaseapp.com",
+  projectId: "pajaroflappi",
+  storageBucket: "pajaroflappi.firebasestorage.app",
+  messagingSenderId: "1002858763562",
+  appId: "1:1002858763562:web:2468294abac8c80160ba53",
+  measurementId: "G-QF4QNM4Q6V"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const COL = 'scores_flappy';
+
+const canvas = document.getElementById("juego");
+const ctx = canvas.getContext("2d");
+const nameIn = document.getElementById('nm');
+const list = document.getElementById('lb');
+const note = document.getElementById('ln');
+
+let fotogramas = 0;
+let puntaje = 0;
+let mejorPuntaje = 0;
+let estado = "INICIO";
+let yaGuardadoEsteJuego = false;
+
+let myId = null, best = 0;
+try { nameIn.value = localStorage.getItem('flappy-name') || '' } catch(e) {}
+try {
+  myId = localStorage.getItem('flappy-uid');
+  if (!myId) {
+    myId = 'u_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    localStorage.setItem('flappy-uid', myId);
+  }
+} catch(e) { myId = 'u_' + Math.random().toString(36).slice(2); }
+
+function curName(){ return (nameIn.value.trim() || 'Jugador').slice(0,14); }
+
+function render(docs){
+  list.textContent = '';
+  if(!docs.length){
+    const li = document.createElement('li');
+    li.textContent = 'Aún no hay puntajes. ¡Sé el primero!';
+    list.append(li); return;
+  }
+  docs.forEach((d,i)=>{
+    const v = d.data();
+    const li = document.createElement('li');
+    const a = document.createElement('span');
+    const b = document.createElement('b');
+    a.textContent = (['🥇','🥈','🥉'][i] || (i+1)+'.') + ' ' + v.name;
+    b.textContent = v.score;
+    li.append(a,b);
+    if(d.id === myId) li.className = 'me';
+    list.append(li);
+  });
+}
+
+const q = query(collection(db, COL), orderBy('score','desc'), limit(10));
+onSnapshot(q, snap => {
+  render(snap.docs);
+  note.textContent = 'Tabla global · todos los jugadores';
+}, err => {
+  note.textContent = 'Error al cargar la tabla. Revisa las reglas de Firebase.';
+  console.error(err);
+});
+
+(async()=>{
+  try{
+    const mine = await getDoc(doc(db, COL, myId));
+    if(mine.exists()) best = mine.data().score || 0;
+  }catch(e){}
+})();
+
+async function submit(sc){
+  if(sc <= best) return;
+  try{
+    await setDoc(doc(db, COL, myId), { name: curName(), score: sc, ts: Date.now() }, { merge: true });
+    best = sc;
+    note.textContent = '¡Puntaje guardado!';
+  }catch(e){
+    note.textContent = 'No se pudo guardar. Revisa las reglas.';
+    console.error(e);
+  }
+}
+
+nameIn.onchange = async ()=>{
+  try{ localStorage.setItem('flappy-name', nameIn.value) }catch(e){}
+  if(best > 0){
+    try{ await setDoc(doc(db, COL, myId), { name: curName() }, { merge: true }); }catch(e){}
+  }
+};
+
+const pajaro = {
+    x: 60, y: 250, radio: 16, velocidad: 0, gravedad: 0.45, salto: -7.5,
+    dibujar: function() {
+        const x = this.x, y = this.y;
+        const rot = Math.max(-0.5, Math.min(0.6, this.velocidad * 0.06));
+        const ala = Math.sin(fotogramas * 0.35) * 6;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+
+        // Cuerpo
+        ctx.fillStyle = "#f1c40f";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 18, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#000";
+        ctx.stroke();
+
+        // Barriga más clara
+        ctx.fillStyle = "#f9e79f";
+        ctx.beginPath();
+        ctx.ellipse(2, 4, 10, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ala
+        ctx.fillStyle = "#e67e22";
+        ctx.beginPath();
+        ctx.ellipse(-4, 2 + ala * 0.15, 10, 7, -0.4 + ala * 0.03, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Ojo blanco
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(8, -4, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Pupila
+        ctx.fillStyle = "#000";
+        ctx.beginPath();
+        ctx.arc(10, -4, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Brillo del ojo
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(11, -5.5, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Pico
+        ctx.fillStyle = "#e67e22";
+        ctx.beginPath();
+        ctx.moveTo(14, -1);
+        ctx.lineTo(26, 2);
+        ctx.lineTo(14, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Cresta / pelito
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-2, -12);
+        ctx.quadraticCurveTo(0, -18, 4, -13);
+        ctx.stroke();
+
+        ctx.restore();
+    },
+    actualizar: function() {
+        if (estado === "INICIO") { this.y = 250 + Math.sin(fotogramas * 0.08) * 6; }
+        else if (estado === "JUGANDO") {
+            this.velocidad += this.gravedad; this.y += this.velocidad;
+            if (this.y + this.radio >= canvas.height - 40) { this.y = canvas.height - 40 - this.radio; estado = "GAMEOVER"; }
+            if (this.y - this.radio <= 0) { this.y = this.radio; this.velocidad = 0; }
+        }
+    },
+    saltar: function() { this.velocidad = this.salto; },
+    reiniciar: function() { this.y = 250; this.velocidad = 0; }
+};
+
+const tuberias = {
+    lista: [], ancho: 55, hueco: 135, velocidad: 2.5,
+    dibujar: function() {
+        for (let i = 0; i < this.lista.length; i++) {
+            let t = this.lista[i];
+            ctx.fillStyle = "#2ecc71"; ctx.strokeStyle = "#000"; ctx.lineWidth = 2;
+            ctx.fillRect(t.x, 0, this.ancho, t.arriba); ctx.strokeRect(t.x, 0, this.ancho, t.arriba);
+            ctx.fillRect(t.x - 3, t.arriba - 20, this.ancho + 6, 20); ctx.strokeRect(t.x - 3, t.arriba - 20, this.ancho + 6, 20);
+            let abajoY = t.arriba + this.hueco; let abajoAlto = canvas.height - abajoY - 40;
+            ctx.fillRect(t.x, abajoY, this.ancho, abajoAlto); ctx.strokeRect(t.x, abajoY, this.ancho, abajoAlto);
+            ctx.fillRect(t.x - 3, abajoY, this.ancho + 6, 20); ctx.strokeRect(t.x - 3, abajoY, this.ancho + 6, 20);
+        }
+    },
+    actualizar: function() {
+        if (estado !== "JUGANDO") return;
+        if (fotogramas % 110 === 0) {
+            let minAltura = 60; let maxAltura = canvas.height - this.hueco - 100;
+            let alturaArriba = Math.floor(Math.random() * (maxAltura - minAltura + 1) + minAltura);
+            this.lista.push({ x: canvas.width, arriba: alturaArriba, pasada: false });
+        }
+        for (let i = 0; i < this.lista.length; i++) {
+            let t = this.lista[i]; t.x -= this.velocidad;
+            let chocaHorizontal = pajaro.x + pajaro.radio > t.x && pajaro.x - pajaro.radio < t.x + this.ancho;
+            let chocaVertical = pajaro.y - pajaro.radio < t.arriba || pajaro.y + pajaro.radio > t.arriba + this.hueco;
+            if (chocaHorizontal && chocaVertical) { estado = "GAMEOVER"; }
+            if (t.x + this.ancho < pajaro.x && !t.pasada) {
+                puntaje++; t.pasada = true;
+                if (puntaje > mejorPuntaje) mejorPuntaje = puntaje;
+            }
+            if (t.x + this.ancho < 0) { this.lista.shift(); i--; }
+        }
+    },
+    reiniciar: function() { this.lista = []; }
+};
+
+function dibujarEntorno() {
+    ctx.fillStyle = "#ded895"; ctx.fillRect(0, canvas.height - 40, canvas.width, 40);
+    ctx.fillStyle = "#73bf2e"; ctx.fillRect(0, canvas.height - 40, canvas.width, 10);
+    ctx.strokeStyle = "#000"; ctx.beginPath(); ctx.moveTo(0, canvas.height - 40); ctx.lineTo(canvas.width, canvas.height - 40); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = 3; ctx.textAlign = "center";
+    if (estado === "JUGANDO") {
+        ctx.font = "bold 40px Arial"; ctx.strokeText(puntaje, canvas.width / 2, 70); ctx.fillText(puntaje, canvas.width / 2, 70);
+    } else if (estado === "INICIO") {
+        ctx.font = "bold 26px Arial"; ctx.strokeText("PAJARO FLAPI", canvas.width / 2, 140); ctx.fillText("PAJARO FLAPI", canvas.width / 2, 140);
+        ctx.font = "18px Arial"; ctx.fillText("Clic o ESPACIO para jugar", canvas.width / 2, 340);
+    } else if (estado === "GAMEOVER") {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.6)"; ctx.fillRect(40, 180, canvas.width - 80, 200);
+        ctx.fillStyle = "#e74c3c"; ctx.font = "bold 32px Arial"; ctx.fillText("PERDISTE XDXD", canvas.width / 2, 230);
+        ctx.fillStyle = "#fff"; ctx.font = "20px Arial"; ctx.fillText("Puntaje: " + puntaje, canvas.width / 2, 275); ctx.fillText("Récord: " + mejorPuntaje, canvas.width / 2, 310);
+        ctx.font = "16px Arial"; ctx.fillStyle = "#f1c40f"; ctx.fillText("Clic o ESPACIO para reiniciar", canvas.width / 2, 355);
+    }
+}
+
+function controlarAccion() {
+    if (estado === "INICIO") { estado = "JUGANDO"; yaGuardadoEsteJuego = false; pajaro.saltar(); }
+    else if (estado === "JUGANDO") { pajaro.saltar(); }
+    else if (estado === "GAMEOVER") { pajaro.reiniciar(); tuberias.reiniciar(); puntaje = 0; estado = "INICIO"; }
+}
+
+canvas.addEventListener("mousedown", controlarAccion);
+window.addEventListener("keydown", function(e) {
+    if (e.code === "Space") { e.preventDefault(); controlarAccion(); }
+});
+
+function bucle() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    tuberias.actualizar(); tuberias.dibujar(); pajaro.actualizar(); pajaro.dibujar(); dibujarEntorno();
+    if (estado === "GAMEOVER" && !yaGuardadoEsteJuego) {
+        yaGuardadoEsteJuego = true;
+        submit(puntaje);
+    }
+    fotogramas++;
+    requestAnimationFrame(bucle);
+}
+bucle();
+</script>
+</body>
+</html>
